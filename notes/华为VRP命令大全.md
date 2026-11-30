@@ -312,12 +312,50 @@ interface Vlanif10
 
 ## DHCP 中继
 
+> ⚠️ **中继实验必踩的坑：DHCP 服务器上必须加一条回程静态路由**
+> 原因：服务器会把 Offer 单播发给 `giaddr`（= 中继的客户端侧接口地址），
+> 但它路由表里没有"客户端网段" → 包被丢弃 → 中继收不到 Offer。
+> **实测现象**：服务器统计里 `Dhcp Offer` 在涨，但中继的 `received from servers = 0`。
+
+**中继设备（R1）：**
 ```bash
 dhcp enable
 interface GigabitEthernet0/0/0
+ ip address 192.168.10.254 24
  dhcp select relay
  dhcp relay server-ip 192.168.1.100
 ```
+
+**DHCP 服务器（R2）：**
+```bash
+dhcp enable
+ip pool p1
+ network 192.168.10.0 mask 255.255.255.0     ← 客户端网段
+ gateway-list 192.168.10.254                 ← 客户端网关
+ quit
+interface GigabitEthernet0/0/0
+ ip address 192.168.1.100 24
+ dhcp select global
+ quit
+
+# ⭐ 关键：加回程路由，否则中继收不到 Offer
+ip route-static 192.168.10.0 255.255.255.0 192.168.1.1
+```
+
+**验证：**
+```bash
+display dhcp relay statistics      # 中继侧：received from servers 要 > 0
+display dhcp server statistics     # 服务器侧：要看到 Dhcp Request / Ack
+display ip pool                    # 看分配情况
+```
+
+**PC 上：**
+```cmd
+ipconfig /release
+ipconfig /renew
+ipconfig /all                     # DHCP 服务器 = 服务器的 IP 就成功了
+```
+
 
 ## 查看
 
