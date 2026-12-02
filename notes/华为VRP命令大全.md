@@ -10,37 +10,37 @@
 
 # 一、视图与基础操作
 
-| 命令 | 作用 |
-|---|---|
-| `system-view` | 用户视图 `<R1>` → 系统视图 `[R1]` |
-| `quit` | 返回上一级 |
-| `return` 或 `Ctrl+Z` | 直接回用户视图 |
-| `display current-configuration` | 看当前运行配置（**最常用**） |
-| `display saved-configuration` | 看已保存的配置 |
-| `save` | **保存配置**（不保存，重启就丢） |
-| `reset saved-configuration` | 清空已保存配置（重启后生效） |
-| `display version` | 版本信息 |
-| `display clock` | 当前时间 |
-| `display this` | 看当前视图下的配置 |
+| 命令                              | 作用                        |
+| ------------------------------- | ------------------------- |
+| `system-view`                   | 用户视图 `<R1>` → 系统视图 `[R1]` |
+| `quit`                          | 返回上一级                     |
+| `return` 或 `Ctrl+Z`             | 直接回用户视图                   |
+| `display current-configuration` | 看当前运行配置（**最常用**）          |
+| `display saved-configuration`   | 看已保存的配置                   |
+| `save`                          | **保存配置**（不保存，重启就丢）        |
+| `reset saved-configuration`     | 清空已保存配置（重启后生效）            |
+| `display version`               | 版本信息                      |
+| `display clock`                 | 当前时间                      |
+| `display this`                  | 看当前视图下的配置                 |
 
 ---
 
 # 二、设备管理
 
-| 命令 | 作用 |
-|---|---|
-| `sysname R1` | 改设备名 |
-| `clock timezone CST add 8:00` | 设时区 |
-| `clock datetime 12:00:00 2026-11-24` | 设时间 |
-| `display device` | 看设备硬件信息 |
-| `display cpu-usage` | 看 CPU 占用 |
-| `display memory-usage` | 看内存占用 |
-| `display temperature all` | 看温度 |
-| `display power` | 看电源状态 |
-| `display fan` | 看风扇状态 |
-| `display logbuffer` | 看日志缓冲区 |
-| `display trapbuffer` | 看告警缓冲区 |
-| `info-center enable` | 开启信息中心 |
+| 命令                                   | 作用       |
+| ------------------------------------ | -------- |
+| `sysname R1`                         | 改设备名     |
+| `clock timezone CST add 8:00`        | 设时区      |
+| `clock datetime 12:00:00 2026-11-24` | 设时间      |
+| `display device`                     | 看设备硬件信息  |
+| `display cpu-usage`                  | 看 CPU 占用 |
+| `display memory-usage`               | 看内存占用    |
+| `display temperature all`            | 看温度      |
+| `display power`                      | 看电源状态    |
+| `display fan`                        | 看风扇状态    |
+| `display logbuffer`                  | 看日志缓冲区   |
+| `display trapbuffer`                 | 看告警缓冲区   |
+| `info-center enable`                 | 开启信息中心   |
 
 ---
 
@@ -109,12 +109,12 @@
 
 ## 基础配置
 
-| 命令 | 作用 |
-|---|---|
-| `ospf 1 router-id 1.1.1.1` | 启动 OSPF 进程 + 指定 RID |
-| `area 0` | 进入区域 0（骨干区域） |
-| `network 192.168.1.0 0.0.0.255` | 宣告网段（**反掩码**） |
-| `quit` | 退出区域/进程 |
+| 命令                              | 作用                  |
+| ------------------------------- | ------------------- |
+| `ospf 1 router-id 1.1.1.1`      | 启动 OSPF 进程 + 指定 RID |
+| `area 0`                        | 进入区域 0（骨干区域）        |
+| `network 192.168.1.0 0.0.0.255` | 宣告网段（**反掩码**）       |
+| `quit`                          | 退出区域/进程             |
 
 ## 接口级调优
 
