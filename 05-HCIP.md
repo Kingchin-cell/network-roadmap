@@ -1009,7 +1009,7 @@
 - DHCP Snooping 的信任/非信任端口角色与默认信任行为（上行接合法服务器/中继）。
 - 绑定表（MAC/IP/VLAN/接口/租期）如何生成与使用；非信任口对 Offer/Ack/NAK 等服务器报文的过滤。
 - Option 82 的插入/处理（按课程重点）与防伪造；通过 rate-limit 限制 DHCP 请求。
-- 与 IPSG（IP Source Guard）、DAI 等后续防护的配合；**MACsec、IPSG 的配置与验收见 11 的“接入安全补全”**，只在本节提到名称不算学会。
+- 与 IPSG（IP Source Guard）、DAI 等后续防护的配合；**MACsec、IPSG 的配置与验收见 19 的“接入安全补全”**，只在本节提到名称不算学会。
 
 **怎么算学会**
 - 能画出非法 DHCP 服务器接在非信任口时的报文被丢弃路径及现象。
