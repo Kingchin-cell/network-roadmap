@@ -857,7 +857,7 @@
 **学完要会**
 - 端口安全：最大 MAC 数量、静态/Sticky/Dynamic 绑定、违规动作（restrict/protect/shutdown 等）。
 - MAC 地址漂移的检测与处理；MAC 泛洪攻击对 CAM 表的影响。
-- 风暴抑制/广播控制、端口隔离等接入侧防护思路；按课程目录补齐老师讲的其他高级特性（如 Smart Link 等）。
+- 广播/未知单播/组播风暴抑制；MAC 地址表安全（静态/黑洞 MAC 等按设备支持）；按课程目录与实际设备补全端口隔离、Smart Link 等高级特性。
 - 用 `display mac-address`、`display mac-address security` 等验证配置生效。
 
 **怎么算学会**
@@ -1009,7 +1009,7 @@
 - DHCP Snooping 的信任/非信任端口角色与默认信任行为（上行接合法服务器/中继）。
 - 绑定表（MAC/IP/VLAN/接口/租期）如何生成与使用；非信任口对 Offer/Ack/NAK 等服务器报文的过滤。
 - Option 82 的插入/处理（按课程重点）与防伪造；通过 rate-limit 限制 DHCP 请求。
-- 与 IPSG（IP Source Guard）、DAI 等后续防护的配合。
+- 与 IPSG（IP Source Guard）、DAI 等后续防护的配合；**MACsec、IPSG 的配置与验收见 11 的“接入安全补全”**，只在本节提到名称不算学会。
 
 **怎么算学会**
 - 能画出非法 DHCP 服务器接在非信任口时的报文被丢弃路径及现象。
