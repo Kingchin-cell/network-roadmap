@@ -3,7 +3,7 @@
 > 💡 **使用说明**
 >
 > - 按“使用场景”分类，每条都注明**什么时候用**；命令基于 VRP V5/V8（eNSP 里的 AR2220 / S5700 / AC6005 / USG6000V 通用）。
-> - **范围**：第 1～21 章是 HCIA 基础与 V2.0 补充；第 22～34 章是 HCIP 主线与扩展；第 35 章是使用建议。
+> - **范围**：第 1～22 章是 HCIA 基础、V2.0 补充与 PPPoE 接入；第 23～35 章是 HCIP 主线与扩展；第 36 章是使用建议。
 > - **视图说明**：“系统”= 系统视图，“接口”= 接口视图，“WLAN”= wlan 视图，“BGP 单播”= ipv4-family unicast 视图；“任意”= 多个视图可用，“用户”= 用户视图。
 > - ⚠️ **简写**：`system-view` = `sys`，`interface GigabitEthernet0/0/1` = `int g0/0/1`。
 > - 💡 不确定的命令按 `Tab` 补全，按 `?` 看帮助；不同 VRP 版本有差异，以设备的 `?` 为准。
@@ -426,11 +426,167 @@ ipconfig /all
 
 ---
 
-## 13. AAA 与用户管理
+## 13. PPPoE 接入（宽带拨号）
+
+> 💡 **一句话用途**：让路由器向运营商（或模拟运营商的 AR）拨号取得地址，再通过 NAT 把内网带上网。
+
+> 💡 **适用场景**：家庭宽带拨号、企业分支宽带接入，以及 eNSP 中“AR 当 PPPoE 服务端 + AR 当拨号客户端”的练习。命令基于 AR 系列常见 VRP，不同版本参数略有差异，配置前用 `?` 确认。
+
+### 13.1 先记流程
+
+把 PPPoE 想成“在以太网上给运营商打电话”：先找到对方，再接通、核验身份、领地址，最后挂断。
+
+| 阶段 | 谁主动 | 关键报文 | 干什么 |
+| --- | --- | --- | --- |
+| 发现（Discovery） | 客户端 | PADI → PADO → PADR → PADS | 找到接入集中器 AC（Access Concentrator，别和无线控制器混淆），协商 Session ID；PPPoE 跑在以太网上，所以先用广播找 |
+| 会话（Session） | 双方 | LCP、PAP/CHAP、NCP（IPCP） | 建立 PPP 会话，认证身份，协商 IP 等参数 |
+| 终止（Terminate） | 任一方 | PADT | 断开 PPPoE 会话 |
+
+- **发现阶段**：客户端发 PADI（广播），服务端回 PADO，客户端发 PADR，服务端回 PADS 确认并给出 Session ID。
+- **会话阶段**：先 LCP 建链路，再 PAP 或 CHAP 认证，最后由 IPCP 协商地址。
+- **终止阶段**：任一方发 PADT 结束会话。
+
+> 🧠 **记忆**：PADI → PADO → PADR → PADS 是“发现四步”，Session ID 在 PADS 里定下来；认证的是 PPP 的用户名密码，不是 Wi-Fi 密码。
+
+### 13.2 服务端配置（AR 模拟运营商）
+
+拓扑假设：客户端路由器的 `GigabitEthernet0/0/0` 接服务端的 `GigabitEthernet0/0/0`；服务端通过虚拟模板 `Virtual-Template1` 给客户端分配 `120.0.12.0/24` 的地址。
+
+**配置示例：PPPoE 服务端**
+
+```text
+system-view
+sysname PPPoE-Server
+ip pool pppoe
+ network 120.0.12.0 mask 255.255.255.0
+ gateway-list 120.0.12.1
+ dns-list 8.8.8.8
+ quit
+aaa
+ local-user user1 password cipher pwd@123
+ local-user user1 service-type ppp
+ quit
+interface Virtual-Template1
+ ppp authentication-mode chap
+ remote address pool pppoe
+ ip address 120.0.12.1 255.255.255.0
+ quit
+interface GigabitEthernet0/0/0
+ pppoe-server bind Virtual-Template 1
+ quit
+return
+save
+```
+
+> ⚠️ 演示账号和密码只用于实验，真实环境请换成强密码。服务端用 `ppp authentication-mode pap` 时，客户端也要改用下面的 PAP 配置；两端的认证方式必须一致。
+
+| 命令 | 视图 | 作用 |
+| --- | --- | --- |
+| `ip pool pppoe` | 系统 | 创建名为 `pppoe` 的全局地址池 |
+| `network 120.0.12.0 mask 255.255.255.0` | 地址池 | 指定可分配给客户端的地址网段 |
+| `gateway-list 120.0.12.1` | 地址池 | 指定分配给客户端的网关 |
+| `dns-list 8.8.8.8` | 地址池 | 指定分配给客户端的 DNS |
+| `local-user user1 password cipher pwd@123` | AAA | 创建拨号用的本地账号 |
+| `local-user user1 service-type ppp` | AAA | 允许该账号用于 PPP 拨号 |
+| `interface Virtual-Template1` | 系统 | 创建并进入虚拟模板接口 |
+| `ppp authentication-mode chap` | 虚拟模板 | 要求客户端通过 CHAP 认证（改 `pap` 则用 PAP） |
+| `remote address pool pppoe` | 虚拟模板 | 从指定地址池给拨入的客户端分配 IP |
+| `ip address 120.0.12.1 255.255.255.0` | 虚拟模板 | 配虚拟模板的网关地址，与地址池同网段 |
+| `pppoe-server bind Virtual-Template 1` | 接口 | 在面向客户端的物理口开启 PPPoE 服务端并绑定虚拟模板 |
+
+### 13.3 客户端配置（路由器拨号 + NAT）
+
+拓扑假设：客户端路由器的 `GigabitEthernet0/0/0` 接服务端，`GigabitEthernet0/0/1` 接内网 `192.168.10.0/24`（网关 `192.168.10.1`）。路由器用 `Dialer1` 拨号，内网流量经 NAT 从 `Dialer1` 出去。
+
+**配置示例：PPPoE 客户端**
+
+```text
+system-view
+sysname PPPoE-Client
+acl number 2000
+ rule 5 permit source 192.168.10.0 0.0.0.255
+ quit
+interface GigabitEthernet0/0/1
+ ip address 192.168.10.1 24
+ quit
+interface Dialer1
+ link-protocol ppp
+ ppp chap user user1
+ ppp chap password cipher pwd@123
+ ip address ppp-negotiate
+ dialer bundle 1
+ dialer-group 1
+ nat outbound 2000
+ quit
+dialer-rule
+ dialer-rule 1 ip permit
+ quit
+interface GigabitEthernet0/0/0
+ pppoe-client dial-bundle-number 1
+ quit
+ip route-static 0.0.0.0 0.0.0.0 Dialer1
+return
+save
+```
+
+> 💡 **PAP 怎么写**：如果服务端是 `ppp authentication-mode pap`，把客户端的 `ppp chap user ...` 和 `ppp chap password ...` 两行换成 `ppp pap local-user user1 password cipher pwd@123`，并删除 CHAP 的那两行。
+
+| 命令 | 视图 | 作用 |
+| --- | --- | --- |
+| `acl number 2000` | 系统 | 创建基本 ACL 2000，用来匹配要上网的内网流量 |
+| `rule 5 permit source 192.168.10.0 0.0.0.255` | ACL | 允许 `192.168.10.0/24`（NAT 只转换匹配的流量） |
+| `interface Dialer1` | 系统 | 创建并进入拨号接口 |
+| `link-protocol ppp` | Dialer | 指链路层封装为 PPP |
+| `ppp chap user user1` | Dialer | CHAP 认证的用户名 |
+| `ppp chap password cipher pwd@123` | Dialer | CHAP 认证的密码，要与服务端账号一致 |
+| `ppp pap local-user user1 password cipher pwd@123` | Dialer | 服务端用 PAP 时的写法，替代两条 CHAP 命令 |
+| `ip address ppp-negotiate` | Dialer | 地址由 PPP 协商获得，不在 Dialer 上写死 |
+| `dialer bundle 1` | Dialer | 把 Dialer1 加入拨号捆绑组 1 |
+| `dialer-group 1` | Dialer | 指定触发拨号的拨号规则组 |
+| `nat outbound 2000` | Dialer | 让匹配 ACL 2000 的内网流量从 Dialer 出去时做 Easy IP |
+| `dialer-rule` | 系统 | 进入拨号规则视图 |
+| `dialer-rule 1 ip permit` | 拨号规则 | 允许 IP 报文触发拨号组 1 |
+| `pppoe-client dial-bundle-number 1` | 接口 | 在物理口开启 PPPoE 客户端，并绑定拨号捆绑组 1 |
+| `ip route-static 0.0.0.0 0.0.0.0 Dialer1` | 系统 | 配默认路由，内网访问外网时从 Dialer1 发出 |
+
+### 13.4 查看、重置与排障
+
+先确认“拨号有没有成功、地址有没有拿到、内网有没有被 NAT”，再去看具体协议细节。
+
+| 命令 | 视图 | 作用 |
+| --- | --- | --- |
+| `display pppoe-client session summary` | 任意 | 看客户端 PPPoE 会话是否建立成功 |
+| `display pppoe-client session packet` | 任意 | 看客户端会话的报文统计，判断有没有收到回应 |
+| `display pppoe-server session all` | 任意 | 看服务端上的拨入会话 |
+| `display pppoe-server session packet` | 任意 | 看服务端会话的报文统计 |
+| `display ip interface brief` | 任意 | 看 Dialer1 有没有协商到 IP、协议状态是否 up |
+| `display ip routing-table` | 任意 | 确认路由表里有默认路由 `0.0.0.0/0` |
+| `display ip pool name pppoe` | 任意 | 看地址池使用情况 |
+| `display acl 2000` | 任意 | 检查 NAT 要匹配的内网网段写对没有 |
+| `display nat session all` | 任意 | 看内网流量有没有被 NAT 转换 |
+| `reset pppoe-client dial-bundle-number 1` | 用户 | 重置客户端拨号会话并重新拨号 |
+| `reset pppoe-client all` | 用户 | 重置所有 PPPoE 客户端会话 |
+| `reset pppoe-server all` | 用户 | 重置服务端所有 PPPoE 会话 |
+
+> 💡 **排障顺序**：先看物理链路与接口绑定 → 再看发现阶段有没有回应 → 然后看认证和 IPCP 地址 → 最后查默认路由、NAT 与回程路由。
+
+| 现象 | 先查什么 | 怎么处理 |
+| --- | --- | --- |
+| 客户端一直拨不上、没有会话 | 物理口是否 UP；客户端 `pppoe-client` 是否配在接服务端的物理口；服务端是否在对应物理口 `pppoe-server bind`；中间二层 VLAN 是否放通 | 先用 `display pppoe-client session packet` 看有没有发包/收包；修正接口绑定和二层放通 |
+| 有报文交互但认证失败 | 服务端 AAA 的账号、密码、`service-type ppp`；两端 PAP/CHAP 是否一致；CHAP 用户名是否写对 | 对照服务端账号修改客户端认证命令；不确定时先用 PAP 验证，再换回 CHAP |
+| 认证通过但拿不到 IP | 地址池是否配置、是否耗尽；虚拟模板是否写了 `remote address pool`；虚拟模板地址与地址池是否同网段 | `display ip pool name pppoe` 看池；检查服务端地址池、`remote address pool` 与虚拟模板 IP |
+| 能拨上但内网终端上不了网 | 内网终端的网关；ACL 网段；Dialer1 是否配 `nat outbound`；默认路由是否指向 Dialer1；内网有没有回程路由 | 在客户端查 `display ip routing-table`、`display acl 2000`、`display nat session all`，依次补齐 |
+| 小包通、大包丢 | PPPoE 额外封装会占用一些 MTU，大包可能被丢 | 在 Dialer1 上按设备调小 MTU（例如 `mtu 1492`），并用 `ping -s` 验证 |
+
+> ⚠️ eNSP 里 AR 的 PPPoE 功能随 VRP 版本有差异；敲命令报错时，先用 `display version` 看版本，再用 `?` 查本机支持的语法，不要硬套不同版本的参数。
+
+---
+
+## 14. AAA 与用户管理
 
 > 💡 **一句话用途**：用 AAA 本地用户管理登录，并配置 Console 与 Telnet。
 
-### 13.1 AAA 本地用户
+### 14.1 AAA 本地用户
 
 **配置示例：本地用户**
 
@@ -442,7 +598,7 @@ aaa
 quit
 ```
 
-### 13.2 配 Console/Telnet 登录
+### 14.2 配 Console/Telnet 登录
 
 **配置示例：Console 与 Telnet 登录**
 
@@ -459,7 +615,7 @@ user-interface vty 0 4
  protocol inbound telnet
 ```
 
-### 13.3 查看
+### 14.3 查看
 
 | 命令 | 视图 | 作用 |
 | --- | --- | --- |
@@ -469,11 +625,11 @@ user-interface vty 0 4
 
 ---
 
-## 14. VRRP（网关冗余）
+## 15. VRRP（网关冗余）
 
 > 💡 **一句话用途**：用 VRRP 让多台三层设备共用一个虚拟网关，实现网关备份。
 
-### 14.1 VRRP 配置
+### 15.1 VRRP 配置
 
 | 命令 | 视图 | 作用 |
 | --- | --- | --- |
@@ -482,7 +638,7 @@ user-interface vty 0 4
 | `vrrp vrid 1 preempt-mode timer delay 20` | 接口 | 抢占延迟 |
 | `vrrp vrid 1 track interface GigabitEthernet0/0/1 reduced 30` | 接口 | 跟踪接口，故障时降优先级 |
 
-### 14.2 查看
+### 15.2 查看
 
 | 命令 | 视图 | 作用 |
 | --- | --- | --- |
@@ -491,11 +647,11 @@ user-interface vty 0 4
 
 ---
 
-## 15. 端口安全
+## 16. 端口安全
 
 > 💡 **一句话用途**：用端口安全限制接入 MAC，用 DHCP Snooping 防私接 DHCP 服务器。
 
-### 15.1 端口安全
+### 16.1 端口安全
 
 | 命令 | 视图 | 作用 |
 | --- | --- | --- |
@@ -504,7 +660,7 @@ user-interface vty 0 4
 | `port-security mac-address sticky` | 接口 | MAC 粘滞（自动学习并绑定） |
 | `port-security protect-action shutdown` | 接口 | 违规时关闭端口 |
 
-### 15.2 DHCP Snooping
+### 16.2 DHCP Snooping
 
 | 命令 | 视图 | 作用 |
 | --- | --- | --- |
@@ -517,11 +673,11 @@ user-interface vty 0 4
 
 ---
 
-## 16. 监控与排障（最实用）
+## 17. 监控与排障（最实用）
 
 > 💡 **一句话用途**：用 ping、tracert、ARP/MAC 表、日志与调试命令定位网络故障。
 
-### 16.1 常用监控命令
+### 17.1 常用监控命令
 
 | 命令 | 视图 | 作用 |
 | --- | --- | --- |
@@ -539,7 +695,7 @@ user-interface vty 0 4
 | `undo debugging all` | 用户 | **关所有调试** |
 | `display diagnostic-information` | 任意 | 一键收集诊断信息 |
 
-### 16.2 排障口诀
+### 17.2 排障口诀
 
 **排障顺序**
 
@@ -555,11 +711,11 @@ ping 不通 → 按这个顺序查：
 
 ---
 
-## 17. 文件系统
+## 18. 文件系统
 
 > 💡 **一句话用途**：在设备上管理配置文件、目录与文件。
 
-### 17.1 文件与目录操作
+### 18.1 文件与目录操作
 
 | 命令 | 视图 | 作用 |
 | --- | --- | --- |
@@ -575,11 +731,11 @@ ping 不通 → 按这个顺序查：
 
 ---
 
-## 18. 快捷键（提效必备）
+## 19. 快捷键（提效必备）
 
 > 💡 **一句话用途**：记住 VRP 常用快捷键，提高敲命令的效率。
 
-### 18.1 常用快捷键
+### 19.1 常用快捷键
 
 | 键 | 作用 |
 | --- | --- |
@@ -594,11 +750,11 @@ ping 不通 → 按这个顺序查：
 
 ---
 
-## 19. 默认值速记
+## 20. 默认值速记
 
 > 💡 **一句话用途**：记住关键默认值，排障时快速发现“没改过”的参数。
 
-### 19.1 默认值速记
+### 20.1 默认值速记
 
 | 项目 | 默认值 |
 | --- | --- |
@@ -614,11 +770,11 @@ ping 不通 → 按这个顺序查：
 
 ---
 
-## 20. 一个“最小可用”的配置模板
+## 21. 一个“最小可用”的配置模板
 
 > 💡 **一句话用途**：套用路由器与三层交换机的最小可用配置模板。
 
-### 20.1 路由器最小配置
+### 21.1 路由器最小配置
 
 **配置示例：路由器最小配置**
 
@@ -635,7 +791,7 @@ save
 y
 ```
 
-### 20.2 三层交换机 VLAN 配置
+### 21.2 三层交换机 VLAN 配置
 
 **配置示例：三层交换机最小配置**
 
@@ -663,11 +819,11 @@ y
 
 ---
 
-## 21. 常见报错对照
+## 22. 常见报错对照
 
 > 💡 **一句话用途**：对照常见报错、原因与解决办法。
 
-### 21.1 常见报错对照
+### 22.1 常见报错对照
 
 | 报错 | 原因 | 解决 |
 | --- | --- | --- |
@@ -680,14 +836,14 @@ y
 
 ---
 
-## 22. WLAN 无线局域网（AC + Fit AP）
+## 23. WLAN 无线局域网（AC + Fit AP）
 
 > 💡 **一句话用途**：掌握 AC + Fit AP 的 WLAN 组网、配置与上线排障流程。
 
 > 💡 对应上篇第 28 节。命令对象：eNSP 的 **AC6005 + AP**（VRP V200R 系列）。
 > ⚠️ WLAN 命令随 AC 版本变化较大，敲之前先用 `?` 确认。顺序是：**先让 AP 上线，再配业务**。
 
-### 22.1 先记流程
+### 23.1 先记流程
 
 **上线流程**
 
@@ -701,7 +857,7 @@ AP 加电
   → ⑥ 终端连 SSID、认证、拿业务 IP → 上网
 ```
 
-### 22.2 名词与模板关系
+### 23.2 名词与模板关系
 
 **模板关系**
 
@@ -721,7 +877,7 @@ SSID 模板（网络名）——┐
 | 直接转发 | 数据从 AP 直接回接入交换机，不绕 AC |
 | 隧道转发 | 数据封装进 CAPWAP，经 AC 再转发 |
 
-### 22.3 AC 基础 + 建模板
+### 23.3 AC 基础 + 建模板
 
 **配置示例：AC 与 AP 基础配置**
 
@@ -800,7 +956,7 @@ wlan
 | `ap-id 0 ap-mac 00e0-fc12-3456` | WLAN | 手工加 AP（进 AP 视图） |
 | `ap-name AP1` / `ap-group group1` | AP | AP 改名字 / 加入 AP 组 |
 
-### 22.4 AP 怎么找到 AC（DHCP Option 43）
+### 23.4 AP 怎么找到 AC（DHCP Option 43）
 
 AP 先要拿到管理地址；跨网段时在 DHCP 池里告诉它 AC 的 IP：
 
@@ -819,7 +975,7 @@ ip pool ap-pool
 
 > 💡 AP 与 AC 同二层时可以直接广播发现；跨二层时靠 Option 43 或 DNS。
 
-### 22.5 查看与排障
+### 23.5 查看与排障
 
 | 命令 | 视图 | 作用 |
 | --- | --- | --- |
@@ -846,13 +1002,13 @@ AP 没上线？
 
 ---
 
-## 23. RSTP / MSTP 与园区高可靠
+## 24. RSTP / MSTP 与园区高可靠
 
 > 💡 **一句话用途**：用 RSTP、MSTP 与保护机制构建高可靠的二层园区网络。
 
 > 💡 第八章是最基础的 STP；下篇第 22–25 节在这上面加 **快速收敛 + 多实例负载分担 + 保护机制**。
 
-### 23.1 RSTP（802.1w，快速生成树）
+### 24.1 RSTP（802.1w，快速生成树）
 
 | 项 | STP | RSTP |
 | --- | --- | --- |
@@ -870,7 +1026,7 @@ AP 没上线？
 | `display stp interface GigabitEthernet0/0/1` | 任意 | 某口 STP 详情 |
 | `display stp` | 任意 | 完整 STP 信息 |
 
-### 23.2 MSTP（802.1s：多实例生成树）
+### 24.2 MSTP（802.1s：多实例生成树）
 
 **配置示例：MSTP 多实例**
 
@@ -902,7 +1058,7 @@ stp instance 2 root secondary
 | `display stp region-configuration` | 任意 | 查 MSTP 域配置是否一致 |
 | `display stp brief` | 任意 | 看每个实例（MSTID）的端口角色 |
 
-### 23.3 STP 保护机制（下篇第 25 节）
+### 24.3 STP 保护机制（下篇第 25 节）
 
 | 命令 | 视图 | 作用 |
 | --- | --- | --- |
@@ -919,13 +1075,13 @@ stp instance 2 root secondary
 
 ---
 
-## 24. 路由控制：前缀列表、Route-Policy、PBR
+## 25. 路由控制：前缀列表、Route-Policy、PBR
 
 > 💡 **一句话用途**：用前缀列表、Route-Policy 与 PBR 精确控制路由。
 
 > 💡 下篇第 8–10 节：**引入（import-route）→ 过滤（filter-policy / ip-prefix）→ 改属性（route-policy）→ 策略路由（PBR）**。
 
-### 24.1 前缀列表 ip-prefix（比 ACL 精准，匹配“网段 + 掩码长度”）
+### 25.1 前缀列表 ip-prefix（比 ACL 精准，匹配“网段 + 掩码长度”）
 
 | 命令 | 视图 | 作用 |
 | --- | --- | --- |
@@ -936,7 +1092,7 @@ stp instance 2 root secondary
 > ⚠️ `ip-prefix` 里的 `24` 是**掩码长度**，不是反掩码；`greater-equal/less-equal` 限制可接受的掩码范围。**不写**则只匹配掩码长度恰好相等的。
 > 末尾默认隐含 deny：没匹配上任何 permit 就不通过。
 
-### 24.2 Route-Policy（路由策略：匹配 + 改属性）
+### 25.2 Route-Policy（路由策略：匹配 + 改属性）
 
 **配置示例：Route-Policy 匹配与改属性**
 
@@ -971,7 +1127,7 @@ route-policy RP deny node 100
 
 > 🧠 记忆：**node 从上往下编号匹配；permit 节点“匹配且通过” → 改属性后退出；deny 节点“匹配” → 直接拒绝；没匹配上 → 继续下一个 node。** 所以 `route-policy` 末尾常配 `deny node 100` 兜底；没有任何节点匹配时默认拒绝。
 
-### 24.3 引入与过滤（方向别搞反）
+### 25.3 引入与过滤（方向别搞反）
 
 | 命令 | 视图 | 作用 |
 | --- | --- | --- |
@@ -986,7 +1142,7 @@ route-policy RP deny node 100
 | `asbr-summary 10.0.0.0 255.0.0.0` | OSPF 进程 | ASBR 外部路由汇总 |
 | `aggregate 192.168.0.0 255.255.0.0 detail-suppressed` | BGP 单播 | BGP 路由聚合，只发汇总 |
 
-### 24.4 策略路由 PBR（不按路由表，按自己定的策略转发）
+### 25.4 策略路由 PBR（不按路由表，按自己定的策略转发）
 
 **配置示例：策略路由 PBR**
 
@@ -1007,11 +1163,11 @@ interface GigabitEthernet0/0/1
 
 ---
 
-## 25. IS-IS
+## 26. IS-IS
 
 > 💡 **一句话用途**：用 IS-IS 动态学习路由，并查看邻居、LSDB 与路由。
 
-### 25.1 IS-IS 基础配置
+### 26.1 IS-IS 基础配置
 
 > 💡 链路状态协议、直接用两层地址；和 OSPF 很像，但**没有 area 0、用 NET 地址、广播网选 DIS**。
 
@@ -1054,13 +1210,13 @@ interface GigabitEthernet0/0/0
 
 ---
 
-## 26. BGP
+## 27. BGP
 
 > 💡 **一句话用途**：用 BGP 在 AS 之间交换路由，并掌握邻居与选路属性。
 
 > 💡 下篇第 11–14 节：**BGP 是路径向量（Path-Vector）协议，用“属性”选路**。eBGP 传 AS 号防环；iBGP 不传 AS 号，用“从 iBGP 学的不再传给 iBGP”防环，所以要全互联或 RR。
 
-### 26.1 三种邻居怎么写
+### 27.1 三种邻居怎么写
 
 **配置示例：三种 BGP 邻居**
 
@@ -1115,7 +1271,7 @@ bgp 65001
 
 > 💡 `display bgp routing-table` 里路径前面带的 `*>`：`*` = 有效（valid），`>` = 最优（best）。
 
-### 26.2 属性与选路顺序（背下来够考试和排障）
+### 27.2 属性与选路顺序（背下来够考试和排障）
 
 | 属性 | 口诀 | 大小方向 |
 | --- | --- | --- |
@@ -1144,13 +1300,13 @@ bgp 65001
 
 ---
 
-## 27. IPv6
+## 28. IPv6
 
 > 💡 **一句话用途**：配置 IPv6 地址与路由，理解 SLAAC 与 IPv6 路由协议。
 
 > 💡 下篇第 17–19 节。IPv6 的路由协议命令和 IPv4 差不多，区别就在**地址/掩码写法**和**接口用 `ipv6 enable` 开启**。
 
-### 27.1 地址与基础
+### 28.1 地址与基础
 
 | 类型 | 范围 | 说明 |
 | --- | --- | --- |
@@ -1176,7 +1332,7 @@ interface GigabitEthernet0/0/0
  quit
 ```
 
-### 27.2 地址自动配置（SLAAC）
+### 28.2 地址自动配置（SLAAC）
 
 **配置示例：SLAAC**
 
@@ -1205,7 +1361,7 @@ interface GigabitEthernet0/0/1
 | `ping ipv6 2001:db8:1::2` | 任意 | 测连通性 |
 | `tracert ipv6 2001:db8:2::1` | 任意 | 路径追踪 |
 
-### 27.3 IPv6 路由
+### 28.3 IPv6 路由
 
 **配置示例：IPv6 路由与 OSPFv3 / BGP4+ / IS-IS**
 
@@ -1248,11 +1404,11 @@ interface GigabitEthernet0/0/0
 
 ---
 
-## 28. 组播基础（IGMP / PIM）
+## 29. 组播基础（IGMP / PIM）
 
 > 💡 **一句话用途**：用 IGMP 和 PIM 配置组播，让一份流量发给多个接收者。
 
-### 28.1 组播基础配置
+### 29.1 组播基础配置
 
 > 🧠 HCIP 路由部分小专题。记住三个角色：**组播源（发）→ 组播路由器（跑 PIM）→ 组成员（IGMP 加入）**；组播地址是“目的”，源还是单播地址。
 
@@ -1300,13 +1456,13 @@ pim
 
 ---
 
-## 29. MPLS 与 MPLS VPN 入门
+## 30. MPLS 与 MPLS VPN 入门
 
 > 💡 **一句话用途**：用 MPLS LDP 建立标签交换路径，并用 MPLS L3VPN 承载私网路由。
 
 > 💡 17 缺口里的硬骨头（HCIP/HCIE 都考）。这里只列“最小可用命令”，原理和跨域方案（Option A/B/C）等学到再展开。不同模拟器支持程度不同，先记命令框架。
 
-### 29.1 MPLS LDP（只要标签转发）
+### 30.1 MPLS LDP（只要标签转发）
 
 **配置示例：MPLS LDP**
 
@@ -1333,7 +1489,7 @@ interface GigabitEthernet0/0/0
 | `display mpls ldp session` | 任意 | LDP 会话状态（Operational 才对） |
 | `display mpls ldp peer` | 任意 | LDP 邻居 |
 
-### 29.2 MPLS L3VPN（VPNv4 + RD/RT）
+### 30.2 MPLS L3VPN（VPNv4 + RD/RT）
 
 **配置示例：MPLS L3VPN**
 
@@ -1384,11 +1540,11 @@ bgp 100
 
 ---
 
-## 30. QoS 基础（MQC：分类 → 标记 → 限速 → 调度）
+## 31. QoS 基础（MQC：分类 → 标记 → 限速 → 调度）
 
 > 💡 **一句话用途**：用 MQC 三件套做流分类、重标记与流量监管。
 
-### 30.1 QoS 与 MQC 配置
+### 31.1 QoS 与 MQC 配置
 
 > 💡 17 缺口里“HCIP 必考”的一块。核心就是**流量分类、标记、管制/整形、队列调度**四件事。VRP 上用 MQC 三件套：**流分类 → 流行为 → 流策略**，再绑到接口。
 
@@ -1442,7 +1598,7 @@ interface GigabitEthernet0/0/1
 
 ---
 
-## 31. IPSec 与 GRE（VPN）
+## 32. IPSec 与 GRE（VPN）
 
 > 💡 **一句话用途**：用 GRE 封装隧道，用 IPSec 为站点间流量提供加密保护。
 
@@ -1450,7 +1606,7 @@ interface GigabitEthernet0/0/1
 > **GRE** = 简单隧道（把一种报文套进另一种，不加密）；
 > **IPSec** = 加密 + 认证（可以套 GRE，也可以直接保护私网流量）。
 
-### 31.1 GRE 隧道
+### 32.1 GRE 隧道
 
 **配置示例：GRE 隧道**
 
@@ -1475,7 +1631,7 @@ ip route-static 192.168.2.0 24 10.10.10.2
 | `ip address 10.10.10.1 24` | 接口（Tunnel） | 给隧道口配互联 IP |
 | `display ip interface brief` | 任意 | 看 Tunnel 口 UP 没 |
 
-### 31.2 IPSec（IKEv1 主模式骨架）
+### 32.2 IPSec（IKEv1 主模式骨架）
 
 **配置示例：IPSec（IKEv1 主模式）**
 
@@ -1531,14 +1687,14 @@ interface GigabitEthernet0/0/1
 
 ---
 
-## 32. 防火墙（USG6000V 系列）
+## 33. 防火墙（USG6000V 系列）
 
 > 💡 **一句话用途**：配置 USG 防火墙的安全区域、安全策略、NAT 与双机热备。
 
 > 💡 下篇第 45–53 节。防火墙 = **安全区域 + 安全策略 + 会话表**。默认策略是**拒绝**（没有允许就是不通）。
 > eNSP 里常见的是 USG6000V：默认账号 admin，首次登录按提示改密码。
 
-### 32.1 接口入区域
+### 33.1 接口入区域
 
 **配置示例：接口加入安全区域**
 
@@ -1557,7 +1713,7 @@ interface GigabitEthernet0/0/1
  quit
 ```
 
-### 32.2 安全策略（放行 trust → untrust）
+### 33.2 安全策略（放行 trust → untrust）
 
 **配置示例：安全策略**
 
@@ -1589,7 +1745,7 @@ display security-policy rule all
 | `service icmp` / `service http` 等 | 安全策略规则 | （可选）只放行某协议 |
 | `display security-policy rule all` | 任意 | 查看所有安全策略 |
 
-### 32.3 NAT（USG 用 nat-policy）
+### 33.3 NAT（USG 用 nat-policy）
 
 **配置示例：源 NAT 与服务器映射**
 
@@ -1612,7 +1768,7 @@ display firewall session table
 display nat-policy rule all
 ```
 
-### 32.4 双机热备（HRP）
+### 33.4 双机热备（HRP）
 
 **配置示例：双机热备 HRP**
 
@@ -1634,11 +1790,11 @@ display hrp state
 
 ---
 
-## 33. 运维管理（SNMP / NTP / 日志 / LLDP）
+## 34. 运维管理（SNMP / NTP / 日志 / LLDP）
 
 > 💡 **一句话用途**：用 SNMP、NTP、日志与 LLDP 做基础运维与监控。
 
-### 33.1 运维监控命令
+### 34.1 运维监控命令
 
 > 💡 HCIP「网络管理」小节。都是“让设备能被看见、能被管理”的命令。
 
@@ -1664,13 +1820,13 @@ display hrp state
 
 ---
 
-## 34. AAA 进阶（SSH / RADIUS / HWTACACS）
+## 35. AAA 进阶（SSH / RADIUS / HWTACACS）
 
 > 💡 **一句话用途**：用 SSH 加密远程登录，并用 RADIUS 集中认证。
 
-> 💡 第十三章是本地 AAA 入门。到了 HCIP 要会 **SSH 远程登录** 和 **RADIUS 集中认证**。
+> 💡 第十四章是本地 AAA 入门。到了 HCIP 要会 **SSH 远程登录** 和 **RADIUS 集中认证**。
 
-### 34.1 SSH 远程登录（替代 Telnet，密文传输）
+### 35.1 SSH 远程登录（替代 Telnet，密文传输）
 
 **配置示例：SSH 远程登录**
 
@@ -1704,7 +1860,7 @@ user-interface vty 0 4
 | `user-interface vty 0 4` → `protocol inbound ssh` | 系统 → VTY | VTY 只放行 SSH |
 | `display ssh server status` / `display ssh user-information` | 任意 | 查看 SSH 状态 / 用户 |
 
-### 34.2 RADIUS 集中认证（账号放服务器，不在每台设备上建）
+### 35.2 RADIUS 集中认证（账号放服务器，不在每台设备上建）
 
 **配置示例：RADIUS 认证**
 
@@ -1739,11 +1895,11 @@ aaa
 
 ---
 
-## 35. 用这份表的建议
+## 36. 用这份表的建议
 
 > 💡 **一句话用途**：按基础、排障、场景的顺序使用这份表，并明确后续扩展方向。
 
-### 35.1 原文建议
+### 36.1 原文建议
 
 **使用建议**
 
